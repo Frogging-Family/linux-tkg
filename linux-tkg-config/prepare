@@ -585,13 +585,16 @@ _setup_kernel_work_folder() {
 
   msg2 "Checking out tag: $_kernel_git_tag in $_kernel_work_folder_abs" |& tee -a "$_where/logs/git_work.log.txt"
 
-  # The space ' ' in grep -w "$_kernel_work_folder_abs " is important
-  # to not match an existing folder with a longer name with the same prefix name
-  if [ -d "$_kernel_work_folder_abs" ] && \
-     ( git worktree list | grep -w "$(realpath -m "$_kernel_work_folder_abs") " &> /dev/null ) && \
-     ( cd "$_kernel_work_folder_abs" && git status &> /dev/null ); then
+  # git lists worktrees by their resolved path, so compare against the same form
+  local _work_folder
+  _work_folder="$(realpath -m "$_kernel_work_folder_abs")"
+
+  # -x matches the whole line, so a longer folder name with the same prefix is not matched
+  if [ -d "$_work_folder" ] && \
+     ( git worktree list --porcelain | grep -Fx "worktree $_work_folder" &> /dev/null ) && \
+     git -C "$_work_folder" status &> /dev/null; then
     msg2 "Worktree folder $_kernel_work_folder_abs exists and is a valid worktree folder" |& tee -a "$_where/logs/git_work.log.txt"
-    cd "$_kernel_work_folder_abs"
+    cd "$_work_folder"
     git reset --hard &>> "$_where/logs/git_work.log.txt"
     git clean -ffdx &>> "$_where/logs/git_work.log.txt"
     git am --abort &>> "$_where/logs/git_work.log.txt" || true
