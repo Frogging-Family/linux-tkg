@@ -427,7 +427,7 @@ if [ "$1" = "install" ]; then
     _STRIP_MODS=""
     [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
 
-    sudo make modules_install $_STRIP_MODS
+    sudo make ${llvm_opt} modules_install $_STRIP_MODS
 
     # ntsync
     if [ -e "${_where}/ntsync.conf" ]; then
