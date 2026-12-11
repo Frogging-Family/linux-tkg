@@ -366,7 +366,7 @@ if [ "$1" = "install" ]; then
 
     if [ "$_STRIP" = "true" ]; then
       echo "Stripping vmlinux..."
-      "$strip_bin" $STRIP_STATIC "vmlinux"
+      "$strip_bin" --strip-debug "vmlinux"
     fi
 
     _headers_folder_name="linux-$_kernelname"
@@ -388,13 +388,13 @@ if [ "$1" = "install" ]; then
     while read -rd '' file; do
       case "$(file -bi "$file")" in
         application/x-sharedlib\;*)      # Libraries (.so)
-          "$strip_bin" $STRIP_SHARED "$file" ;;
+          "$strip_bin" --strip-unneeded "$file" ;;
         application/x-archive\;*)        # Libraries (.a)
-          "$strip_bin" $STRIP_STATIC "$file" ;;
+          "$strip_bin" --strip-debug "$file" ;;
         application/x-executable\;*)     # Binaries
-          "$strip_bin" $STRIP_BINARIES "$file" ;;
+          "$strip_bin" --strip-all "$file" ;;
         application/x-pie-executable\;*) # Relocatable binaries
-          "$strip_bin" $STRIP_SHARED "$file" ;;
+          "$strip_bin" --strip-unneeded "$file" ;;
       esac
     done < <(find . -type f -perm -u+x ! -name vmlinux -print0)
 
