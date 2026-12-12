@@ -396,13 +396,14 @@ if [ "$1" = "install" ]; then
         application/x-pie-executable\;*) # Relocatable binaries
           "$strip_bin" --strip-unneeded "$file" ;;
       esac
-    done < <(find . -type f -perm -u+x ! -name vmlinux -print0)
+    done < <(find . -type f -perm -u+x ! -name vmlinux ! -name 'vdso*.so.dbg' -print0)
 
     echo -e "\n\n"
 
     msg2 "The installation process will run the following commands:"
     echo "    # copy the patched and compiled sources to /usr/src/$_headers_folder_name"
     echo "    sudo make modules_install"
+    echo "    sudo make vdso_install"
     echo "    sudo make install"
 
     msg2 "Note: Uninstalling requires manual intervention, use './install.sh uninstall-help' for more information."
@@ -428,6 +429,9 @@ if [ "$1" = "install" ]; then
     [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
 
     sudo make ${llvm_opt} modules_install $_STRIP_MODS
+
+    msg2 "Installing unstripped VDSO..."
+    sudo make ${llvm_opt} vdso_install
 
     # ntsync
     if [ -e "${_where}/ntsync.conf" ]; then
