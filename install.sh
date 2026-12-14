@@ -224,7 +224,7 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
-      time make ${llvm_opt} -j ${_thread_num} bindeb-pkg LOCALVERSION=-${_kernel_flavor} |& tee "$_where/logs/build.log.txt"
+      time make "${BUILD_FLAGS[@]}" -j ${_thread_num} bindeb-pkg LOCALVERSION=-${_kernel_flavor} |& tee "$_where/logs/build.log.txt"
     )
     msg2 "Building successfully finished!"
 
@@ -280,7 +280,7 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
-      time make ${llvm_opt} -j ${_thread_num} binrpm-pkg LOCALVERSION="${_extra_ver_str}" |& tee "$_where/logs/build.log.txt"
+      time make "${BUILD_FLAGS[@]}" -j ${_thread_num} binrpm-pkg LOCALVERSION="${_extra_ver_str}" |& tee "$_where/logs/build.log.txt"
     )
     msg2 "Building successfully finished!"
 
@@ -360,12 +360,12 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
-      time make ${llvm_opt} -j ${_thread_num} |& tee "$_where/logs/build.log.txt"
+      time make "${BUILD_FLAGS[@]}" -j ${_thread_num} |& tee "$_where/logs/build.log.txt"
 
       rm -f tools/bpf/bpftool/vmlinux.h
       if [[ $_kver -ge 509 && $(scripts/config -s CONFIG_DEBUG_INFO_BTF) = y ]]; then
         msg2 "Generating BPF kernel type header..."
-        CFLAGS= make ${llvm_opt} -C tools/bpf/bpftool vmlinux.h feature-clang-bpf-co-re=1 |& tee -a "$_where/logs/build.log.txt"
+        CFLAGS= make "${BUILD_FLAGS[@]}" -C tools/bpf/bpftool vmlinux.h feature-clang-bpf-co-re=1 |& tee -a "$_where/logs/build.log.txt"
       fi
     )
     msg2 "Build successful"
@@ -434,10 +434,10 @@ if [ "$1" = "install" ]; then
     _STRIP_MODS=""
     [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
 
-    _sudo_make ${llvm_opt} modules_install $_STRIP_MODS
+    _sudo_make "${BUILD_FLAGS[@]}" modules_install $_STRIP_MODS
 
     msg2 "Installing unstripped VDSO..."
-    _sudo_make ${llvm_opt} vdso_install
+    _sudo_make "${BUILD_FLAGS[@]}" vdso_install
 
     # ntsync
     if [ -e "${_where}/ntsync.conf" ]; then
@@ -459,7 +459,7 @@ if [ "$1" = "install" ]; then
       sudo install -Dm644 "${_where}"/ntsync.rules /etc/udev/rules.d/ntsync.rules
     fi
 
-    sudo cp "$(make ${llvm_opt} -s image_name)" "/lib/modules/$_kernelname/vmlinuz"
+    sudo cp "$(make "${BUILD_FLAGS[@]}" -s image_name)" "/lib/modules/$_kernelname/vmlinuz"
 
     msg2 "Removing modules from source folder in /usr/src/${_kernel_src_gentoo}"
     sudo find . -type f -name '*.ko' -delete
