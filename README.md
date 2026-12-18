@@ -174,6 +174,15 @@ sudo make install
 **Notes:**
 
 - All the needed dependencies to patch, configure, compile or install the kernel are expected to be installed by the user beforehand.
+  On Void Linux, a starting set for the Generic install is:
+
+  ```shell
+  sudo xbps-install -S base-devel git wget bc bison flex cpio gettext pahole \
+    patchutils xmlto graphviz inetutils schedtool elfutils-devel \
+    openssl-devel ncurses-devel zstd
+  ```
+
+  The exact requirements depend on the kernel version and configuration, so install any additional packages reported by the build.
 - If you only want the script to patch the sources in `linux-src-git`, you can use `./install.sh config`
 - `${kernel_flavor}` is a default naming scheme but can be customized with the `_kernel_localversion` [customization option](#customization-options).
 - `_libunwind_replace` [customization option](#customization-options) can replace `libunwind` with `llvm-libunwind`.
