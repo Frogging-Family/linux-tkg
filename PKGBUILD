@@ -23,6 +23,7 @@ if [ ! -e "$_where"/BIG_UGLY_FROGMINER ]; then
 fi
 
 source "$_where"/BIG_UGLY_FROGMINER
+_set_compiler_path
 
 _vanilla_tag=""
 _vanilla_mode && _vanilla_tag="vanilla-"
@@ -89,13 +90,6 @@ build() {
   source "$_where"/BIG_UGLY_FROGMINER
 
   cd "$_kernel_work_folder_abs"
-
-  # Use custom compiler paths if defined
-  if [ "$_compiler_name" = "-llvm" ] && [ -n "${CUSTOM_LLVM_PATH}" ]; then
-    PATH="${CUSTOM_LLVM_PATH}/bin:${CUSTOM_LLVM_PATH}/lib:${CUSTOM_LLVM_PATH}/include:${PATH}"
-  elif [ -n "${CUSTOM_GCC_PATH}" ]; then
-    PATH="${CUSTOM_GCC_PATH}/bin:${CUSTOM_GCC_PATH}/lib:${CUSTOM_GCC_PATH}/include:${PATH}"
-  fi
 
   if [ "$_force_all_threads" = "true" ]; then
     _force_all_threads="-j$((`nproc`+1))"
