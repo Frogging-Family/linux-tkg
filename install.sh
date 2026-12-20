@@ -14,10 +14,23 @@ cd "$_where"
 if [ ! -x "$(command -v sudo)" ]; then
   if [ -x "$(command -v doas)" ]; then
     sudo() { doas "$@"; }
-  elif [ -x "$(command -v su)" -a -x "$(command -v xargs)" ]; then
-    sudo() { echo "$@" | xargs -I {} su -c '{}'; }
+  elif [ -x "$(command -v su)" ]; then
+    sudo() {
+      local _command
+      printf -v _command '%q ' "$@"
+      su -s /bin/bash -c "$_command"
+    }
   fi
 fi
+
+_sudo_make() {
+  if [ -n "$_compiler_bin" ]; then
+    sudo sh -c 'export PATH="$1:$PATH"; shift; exec make "$@"' sh \
+      "$_compiler_bin" "$@"
+  else
+    sudo make "$@"
+  fi
+}
 
 msg2() {
  echo -e " \033[1;34m->\033[1;0m \033[1;1m$1\033[1;0m" >&2
@@ -151,13 +164,6 @@ if [ "$1" = "install" ]; then
 
     msg2 "Adding winesync to '/etc/modules-load.d' for auto-loading by systemd - Password prompt incoming!"
     sudo sh -c 'echo "winesync" >/etc/modules-load.d/winesync.conf'
-  fi
-
-  # Use custom compiler paths if defined
-  if [ "$_compiler_name" = "-llvm" ] && [ -n "${CUSTOM_LLVM_PATH}" ]; then
-    PATH="${CUSTOM_LLVM_PATH}/bin:${CUSTOM_LLVM_PATH}/lib:${CUSTOM_LLVM_PATH}/include:${PATH}"
-  elif [ -n "${CUSTOM_GCC_PATH}" ]; then
-    PATH="${CUSTOM_GCC_PATH}/bin:${CUSTOM_GCC_PATH}/lib:${CUSTOM_GCC_PATH}/include:${PATH}"
   fi
 
   if [ "$_force_all_threads" = "true" ]; then
@@ -428,10 +434,10 @@ if [ "$1" = "install" ]; then
     _STRIP_MODS=""
     [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
 
-    sudo make ${llvm_opt} modules_install $_STRIP_MODS
+    _sudo_make ${llvm_opt} modules_install $_STRIP_MODS
 
     msg2 "Installing unstripped VDSO..."
-    sudo make ${llvm_opt} vdso_install
+    _sudo_make ${llvm_opt} vdso_install
 
     # ntsync
     if [ -e "${_where}/ntsync.conf" ]; then
