@@ -1,7 +1,7 @@
-From 8b33535e53aaba73e77fd1b2fb635d1194998811 Mon Sep 17 00:00:00 2001
+From 73ea2f60e82af6ac7cd4e001fb622d67a29cc9e9 Mon Sep 17 00:00:00 2001
 From: Masahito S <firelzrd@gmail.com>
-Date: Sat, 19 Dec 2026 15:16:17 +0900
-Subject: [PATCH] linux7.3-rc2-bore-7.0.3
+Date: Sun, 20 Dec 2026 16:05:14 +0900
+Subject: [PATCH] linux7.3-rc2-bore-7.0.4
 
 ---
  include/linux/sched.h        |  29 ++
@@ -16,9 +16,9 @@ Subject: [PATCH] linux7.3-rc2-bore-7.0.3
  kernel/sched/build_utility.c |   4 +
  kernel/sched/core.c          |  12 +
  kernel/sched/debug.c         |  61 ++++
- kernel/sched/fair.c          | 188 +++++++++++-
+ kernel/sched/fair.c          | 190 +++++++++++-
  kernel/sched/sched.h         |   9 +
- 14 files changed, 958 insertions(+), 11 deletions(-)
+ 14 files changed, 960 insertions(+), 11 deletions(-)
  create mode 100644 include/linux/sched/bore.h
  create mode 100644 kernel/sched/bore.c
 
@@ -71,7 +71,7 @@ index 8b3d47a325..896f42564b 100644
  #ifdef CONFIG_SCHED_CORE
 diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
 new file mode 100644
-index 0000000000..69f84bedbc
+index 0000000000..9e84370b08
 --- /dev/null
 +++ b/include/linux/sched/bore.h
 @@ -0,0 +1,64 @@
@@ -88,7 +88,7 @@ index 0000000000..69f84bedbc
 +#define SCHED_BORE_AUTHOR   "Masahito Suzuki"
 +#define SCHED_BORE_PROGNAME "BORE CPU Scheduler modification"
 +
-+#define SCHED_BORE_VERSION  "7.0.3"
++#define SCHED_BORE_VERSION  "7.0.4"
 +
 +extern u8   __read_mostly sched_bore;
 +DECLARE_STATIC_KEY_TRUE(sched_bore_key);
@@ -991,7 +991,7 @@ index 72236db679..d11bef5b3d 100644
  	P(se.avg.runnable_sum);
  	P(se.avg.util_sum);
 diff --git a/kernel/sched/fair.c b/kernel/sched/fair.c
-index ade1eceb39..baf5ef7d62 100644
+index ade1eceb39..96f45287d4 100644
 --- a/kernel/sched/fair.c
 +++ b/kernel/sched/fair.c
 @@ -61,6 +61,10 @@
@@ -1291,7 +1291,7 @@ index ade1eceb39..baf5ef7d62 100644
  
  	weight = enqueue_hierarchy(p, flags);
  
-@@ -8192,6 +8316,23 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
+@@ -8192,6 +8316,25 @@ static bool dequeue_task_fair(struct rq *rq, struct task_struct *p, int flags)
  	if (!p->se.sched_delayed)
  		util_est_dequeue(&rq->cfs, p);
  
@@ -1308,14 +1308,16 @@ index ade1eceb39..baf5ef7d62 100644
 +		if (rq->cfs.curr == &p->se)
 +			update_curr_eevdf(&rq->cfs);
 +		bore_note_sleep(p, rq_clock(rq));
-+		restart_burst_bore(p);
++		if (p->in_iowait ||
++		    !(READ_ONCE(p->__state) & TASK_UNINTERRUPTIBLE))
++			restart_burst_bore(p);
 +	}
 +#endif /* CONFIG_SCHED_BORE */
 +
  	if (!__dequeue_task(rq, p, flags))
  		return false;
  
-@@ -9982,6 +10123,18 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
+@@ -9982,6 +10125,18 @@ static void wakeup_preempt_fair(struct rq *rq, struct task_struct *p, int wake_f
  		goto pick;
  	}
  
@@ -1334,7 +1336,7 @@ index ade1eceb39..baf5ef7d62 100644
  	/*
  	 * Ignore wakee preemption on WF_FORK as it is less likely that
  	 * there is shared data as exec often follow fork.
-@@ -10151,16 +10304,25 @@ static void yield_task_fair(struct rq *rq)
+@@ -10151,16 +10306,25 @@ static void yield_task_fair(struct rq *rq)
  	/*
  	 * Are we the only task in the tree?
  	 */
@@ -1360,7 +1362,7 @@ index ade1eceb39..baf5ef7d62 100644
  	/*
  	 * Tell update_rq_clock() that we've just updated,
  	 * so we don't do microscopic update in schedule()
-@@ -15229,6 +15391,10 @@ static void switched_to_fair(struct rq *rq, struct task_struct *p)
+@@ -15229,6 +15393,10 @@ static void switched_to_fair(struct rq *rq, struct task_struct *p)
  	WARN_ON_ONCE(p->se.sched_delayed);
  
  	attach_task_cfs_rq(p);
