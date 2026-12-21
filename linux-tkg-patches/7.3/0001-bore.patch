@@ -1,24 +1,24 @@
-From 73ea2f60e82af6ac7cd4e001fb622d67a29cc9e9 Mon Sep 17 00:00:00 2001
+From 0ee221db5ad9351e9a90816c8961ed0b958f0e33 Mon Sep 17 00:00:00 2001
 From: Masahito S <firelzrd@gmail.com>
-Date: Sun, 20 Dec 2026 16:05:14 +0900
-Subject: [PATCH] linux7.3-rc2-bore-7.0.4
+Date: Mon, 21 Dec 2026 10:44:08 +0900
+Subject: [PATCH] linux7.3-rc2-bore-7.0.5
 
 ---
  include/linux/sched.h        |  29 ++
- include/linux/sched/bore.h   |  64 +++++
+ include/linux/sched/bore.h   |  65 ++++
  init/Kconfig                 |  17 ++
  kernel/Kconfig.hz            |  17 ++
  kernel/exit.c                |   4 +
  kernel/fork.c                |  13 +
  kernel/futex/waitwake.c      |  11 +
  kernel/sched/Makefile        |   1 +
- kernel/sched/bore.c          | 539 +++++++++++++++++++++++++++++++++++
+ kernel/sched/bore.c          | 569 +++++++++++++++++++++++++++++++++++
  kernel/sched/build_utility.c |   4 +
- kernel/sched/core.c          |  12 +
+ kernel/sched/core.c          |  16 +
  kernel/sched/debug.c         |  61 ++++
  kernel/sched/fair.c          | 190 +++++++++++-
  kernel/sched/sched.h         |   9 +
- 14 files changed, 960 insertions(+), 11 deletions(-)
+ 14 files changed, 995 insertions(+), 11 deletions(-)
  create mode 100644 include/linux/sched/bore.h
  create mode 100644 kernel/sched/bore.c
 
@@ -71,10 +71,10 @@ index 8b3d47a325..896f42564b 100644
  #ifdef CONFIG_SCHED_CORE
 diff --git a/include/linux/sched/bore.h b/include/linux/sched/bore.h
 new file mode 100644
-index 0000000000..9e84370b08
+index 0000000000..a68ea450c0
 --- /dev/null
 +++ b/include/linux/sched/bore.h
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,65 @@
 +#ifndef _KERNEL_SCHED_BORE_H
 +#define _KERNEL_SCHED_BORE_H
 +
@@ -88,7 +88,7 @@ index 0000000000..9e84370b08
 +#define SCHED_BORE_AUTHOR   "Masahito Suzuki"
 +#define SCHED_BORE_PROGNAME "BORE CPU Scheduler modification"
 +
-+#define SCHED_BORE_VERSION  "7.0.4"
++#define SCHED_BORE_VERSION  "7.0.5"
 +
 +extern u8   __read_mostly sched_bore;
 +DECLARE_STATIC_KEY_TRUE(sched_bore_key);
@@ -112,6 +112,7 @@ index 0000000000..9e84370b08
 +{ return p->bore.penalty >> 8; }
 +
 +extern u8   effective_prio_bore(struct task_struct *p);
++extern void load_weight_of_prio_bore(int prio, struct load_weight *lw);
 +extern void update_curr_bore(struct task_struct *p, u64 delta_exec);
 +extern void restart_burst_bore(struct task_struct *p);
 +extern void restart_burst_rescale_deadline_bore(struct task_struct *p);
@@ -288,10 +289,10 @@ index b1f1a36703..f95a7b3d5a 100644
 +obj-$(CONFIG_SCHED_BORE) += bore.o
 diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
-index 0000000000..14563cb2ad
+index 0000000000..4471ef701e
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,569 @@
 +/*
 + *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
@@ -313,7 +314,6 @@ index 0000000000..14563cb2ad
 +
 +uint __read_mostly sched_credit_cap_us = 16000;
 +
-+static int __maybe_unused maxval_prio    =   39;
 +static int __maybe_unused maxval_6_bits  =   63;
 +static int __maybe_unused maxval_8_bits  =  255;
 +static int __maybe_unused maxval_12_bits = 4095;
@@ -326,6 +326,39 @@ index 0000000000..14563cb2ad
 +#define BURST_CACHE_THREAD_LIMIT 126
 +
 +static u32 bore_reciprocal_lut[BURST_CACHE_SAMPLE_LIMIT + 1];
++
++#ifdef CONFIG_64BIT
++#define BORE_PRIO_EXT 7
++#else
++#define BORE_PRIO_EXT 0
++#endif
++#define BORE_MAX_PRIO (NICE_WIDTH - 1 + BORE_PRIO_EXT)
++
++static const u32 bore_ext_weight_fp[] = {
++	12288, 9830, 7864, 6291, 5033, 4027, 3221,
++};
++
++static const u32 bore_ext_wmult[] = {
++	357913941, 447410632, 559263290, 699101337,
++	873841945, 1092139685, 1365428908,
++};
++
++static inline u32 prio_weight_fp(int prio) {
++	if (prio < NICE_WIDTH)
++		return (u32)sched_prio_to_weight[prio] << 10;
++	return bore_ext_weight_fp[prio - NICE_WIDTH];
++}
++
++static inline u32 prio_wmult(int prio) {
++	if (prio < NICE_WIDTH)
++		return sched_prio_to_wmult[prio];
++	return bore_ext_wmult[prio - NICE_WIDTH];
++}
++
++void load_weight_of_prio_bore(int prio, struct load_weight *lw) {
++	lw->weight     = prio_weight_fp(prio) >> (20 - NICE_0_LOAD_SHIFT);
++	lw->inv_weight = prio_wmult(prio);
++}
 +
 +DEFINE_STATIC_KEY_TRUE(sched_burst_inherit_key);
 +DEFINE_STATIC_KEY_TRUE(sched_burst_ancestor_key);
@@ -376,8 +409,8 @@ index 0000000000..14563cb2ad
 +
 +static inline u64 rescale_slice(u64 delta, u8 old_prio, u8 new_prio) {
 +	u64 unscaled, rescaled;
-+	unscaled = mul_u64_u32_shr(delta   , sched_prio_to_weight[old_prio], 10);
-+	rescaled = mul_u64_u32_shr(unscaled, sched_prio_to_wmult [new_prio], 22);
++	unscaled = mul_u64_u32_shr(delta   , prio_weight_fp(old_prio), 20);
++	rescaled = mul_u64_u32_shr(unscaled, prio_wmult    (new_prio), 22);
 +	return rescaled;
 +}
 +
@@ -393,10 +426,8 @@ index 0000000000..14563cb2ad
 +	if (task_has_idle_policy(p)) return;
 +
 +	struct sched_entity *se = &p->se;
-+	struct load_weight lw = {
-+		.weight     = scale_load(sched_prio_to_weight[prio]),
-+		.inv_weight = sched_prio_to_wmult[prio],
-+	};
++	struct load_weight lw;
++	load_weight_of_prio_bore(prio, &lw);
 +
 +	if (se->on_rq) {
 +		/*
@@ -418,7 +449,7 @@ index 0000000000..14563cb2ad
 +	if (static_branch_likely(&sched_bore_key))
 +		prio += bore_score(p);
 +	prio &= ~(prio >> 31);
-+	s32 diff = prio - maxval_prio;
++	s32 diff = prio - BORE_MAX_PRIO;
 +	prio -= (diff & ~(diff >> 31));
 +	return (u8)prio;
 +}
@@ -847,7 +878,7 @@ index e2cf3b08d4..aad2259302 100644
  
  #ifdef CONFIG_CGROUP_CPUACCT
 diff --git a/kernel/sched/core.c b/kernel/sched/core.c
-index b998ef6b87..a85267034c 100644
+index b998ef6b87..e5e9318987 100644
 --- a/kernel/sched/core.c
 +++ b/kernel/sched/core.c
 @@ -99,6 +99,10 @@
@@ -861,7 +892,7 @@ index b998ef6b87..a85267034c 100644
  EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_send_cpu);
  EXPORT_TRACEPOINT_SYMBOL_GPL(ipi_send_cpumask);
  
-@@ -1533,7 +1537,11 @@ int tg_nop(struct task_group *tg, void *data)
+@@ -1533,15 +1537,23 @@ int tg_nop(struct task_group *tg, void *data)
  
  void set_load_weight(struct task_struct *p, bool update_load)
  {
@@ -873,7 +904,19 @@ index b998ef6b87..a85267034c 100644
  	struct load_weight lw;
  
  	if (task_has_idle_policy(p)) {
-@@ -8985,6 +8993,10 @@ void __init sched_init(void)
+ 		lw.weight = scale_load(WEIGHT_IDLEPRIO);
+ 		lw.inv_weight = WMULT_IDLEPRIO;
+ 	} else {
++#ifdef CONFIG_SCHED_BORE
++		load_weight_of_prio_bore(prio, &lw);
++#else /* !CONFIG_SCHED_BORE */
+ 		lw.weight = scale_load(sched_prio_to_weight[prio]);
+ 		lw.inv_weight = sched_prio_to_wmult[prio];
++#endif /* CONFIG_SCHED_BORE */
+ 	}
+ 
+ 	/*
+@@ -8985,6 +8997,10 @@ void __init sched_init(void)
  	BUG_ON(!sched_class_above(&ext_sched_class, &idle_sched_class));
  #endif
  
