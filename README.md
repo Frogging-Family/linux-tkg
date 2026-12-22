@@ -40,7 +40,7 @@ Most customizations can be toggled by:
 
 Here's an overview a few toggles from [customization.cfg](./customization.cfg)
 
-- `_timer_freq` - Timer frequency depend on sheduler
+- `_timer_freq` - Timer frequency depend on scheduler
 - `_cpusched` - Chose a different [CPU scheduler](#cpu-task-schedulers)
 - `_processor_opt` - Tune the compiled code to to a specified CPU eg. `znver4`.
 - `_compileroptlevel` - Compile with GCC or Clang with optional `O2`/`O3`
@@ -101,7 +101,7 @@ The install script will then find them, and ask if you want to apply each patch.
 tweaks some CONFIG options in it (either always or based on input from `customization.cfg`), then proceeds to build the kernel.
 
 To modify kernel config options:
-- The baseline kernel defconfic can be overriden with the `_configfile` [customization](#customization-options)
+- The baseline kernel defconfig can be overridden with the `_configfile` [customization](#customization-options)
   - Note: The interactive script will override some entries, see next point to revert them if needed.
 - Config options can be modified right before the kernel starts building
   - GUI/TUI
