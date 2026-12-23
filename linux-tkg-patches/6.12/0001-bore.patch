@@ -1,7 +1,7 @@
-From fce19023252247088a95a30da3ace73fa1679359 Mon Sep 17 00:00:00 2001
+From 1e28872abe98d1b56b644f3aada9e2f024938238 Mon Sep 17 00:00:00 2001
 From: Masahito S <firelzrd@gmail.com>
-Date: Tue, 22 Dec 2026 23:41:50 +0900
-Subject: [PATCH] linux6.12.37-bore-7.1.0
+Date: Wed, 23 Dec 2026 07:32:20 +0900
+Subject: [PATCH] linux6.12.37-bore-7.1.0r2
 
 ---
  include/linux/sched.h        |  29 ++
@@ -12,13 +12,13 @@ Subject: [PATCH] linux6.12.37-bore-7.1.0
  kernel/fork.c                |  13 +
  kernel/futex/waitwake.c      |  11 +
  kernel/sched/Makefile        |   1 +
- kernel/sched/bore.c          | 730 +++++++++++++++++++++++++++++++++++
+ kernel/sched/bore.c          | 753 +++++++++++++++++++++++++++++++++++
  kernel/sched/build_utility.c |   4 +
  kernel/sched/core.c          |  16 +
  kernel/sched/debug.c         |  61 ++-
  kernel/sched/fair.c          | 157 +++++++-
  kernel/sched/sched.h         |   9 +
- 14 files changed, 1122 insertions(+), 14 deletions(-)
+ 14 files changed, 1145 insertions(+), 14 deletions(-)
  create mode 100644 include/linux/sched/bore.h
  create mode 100644 kernel/sched/bore.c
 
@@ -291,10 +291,10 @@ index 976092b7bd..83cbd093b8 100644
 +obj-$(CONFIG_SCHED_BORE) += bore.o
 diff --git a/kernel/sched/bore.c b/kernel/sched/bore.c
 new file mode 100644
-index 0000000000..879116dd46
+index 0000000000..049280db23
 --- /dev/null
 +++ b/kernel/sched/bore.c
-@@ -0,0 +1,730 @@
+@@ -0,0 +1,753 @@
 +/*
 + *  Burst-Oriented Response Enhancer (BORE) CPU Scheduler
 + *  Copyright (C) 2021-2025 Masahito Suzuki <firelzrd@gmail.com>
@@ -901,20 +901,43 @@ index 0000000000..879116dd46
 +	} ring[BORE_SEQ_RING];
 +};
 +
-+static __always_inline void bore_seq_prefetch(struct pid *pid, const int locality) {
++#ifdef CONFIG_X86_64
++static __always_inline void bore_prefetch_l1(const void *addr) {
++	asm volatile("prefetcht0 %0" : : "m" (*(const char *)addr));
++}
++
++static __always_inline void bore_prefetch_l3(const void *addr) {
++	asm volatile("prefetcht2 %0" : : "m" (*(const char *)addr));
++}
++#else
++static __always_inline void bore_prefetch_l1(const void *addr) {
++	__builtin_prefetch(addr, 0, 3);
++}
++
++static __always_inline void bore_prefetch_l3(const void *addr) {
++	__builtin_prefetch(addr, 0, 1);
++}
++#endif
++
++static __always_inline void bore_prefetch(const void *addr, const bool l1) {
++	if (l1) bore_prefetch_l1(addr);
++	else    bore_prefetch_l3(addr);
++}
++
++static __always_inline void bore_seq_prefetch(struct pid *pid, const bool l1) {
 +	struct hlist_node *first = rcu_dereference(hlist_first_rcu(&pid->tasks[PIDTYPE_PID]));
 +	struct task_struct *p;
 +
 +	if (!first) return;
 +	p = hlist_entry(first, struct task_struct, pid_links[PIDTYPE_PID]);
-+	__builtin_prefetch(&p->thread_info, 0, locality);
-+	__builtin_prefetch(&p->prio, 0, locality);
-+	__builtin_prefetch(&p->bore, 0, locality);
-+	__builtin_prefetch(&p->policy, 0, locality);
-+	__builtin_prefetch(&p->exit_state, 0, locality);
-+	__builtin_prefetch(&p->pid_links[PIDTYPE_PID], 0, locality);
-+	__builtin_prefetch(&p->thread_pid, 0, locality);
-+	__builtin_prefetch(&p->comm, 0, locality);
++	bore_prefetch(&p->thread_info, l1);
++	bore_prefetch(&p->prio, l1);
++	bore_prefetch(&p->bore, l1);
++	bore_prefetch(&p->policy, l1);
++	bore_prefetch(&p->exit_state, l1);
++	bore_prefetch(&p->pid_links[PIDTYPE_PID], l1);
++	bore_prefetch(&p->thread_pid, l1);
++	bore_prefetch(&p->comm, l1);
 +}
 +
 +static struct task_struct *bore_seq_get(struct seq_file *m, loff_t *pos) {
@@ -930,7 +953,7 @@ index 0000000000..879116dd46
 +			nr = b->cursor;
 +			pid = idr_get_next(&ns->idr, &nr);
 +			if (!pid) break;
-+			__builtin_prefetch(pid, 0, 1);
++			bore_prefetch_l3(pid);
 +			b->ring[b->tail % BORE_SEQ_RING].pid = pid;
 +			b->ring[b->tail % BORE_SEQ_RING].nr = nr;
 +			b->tail++;
@@ -938,9 +961,9 @@ index 0000000000..879116dd46
 +		}
 +		if (b->head == b->tail) return NULL;
 +		if (b->head + BORE_SEQ_FAR < b->tail)
-+			bore_seq_prefetch(b->ring[(b->head + BORE_SEQ_FAR) % BORE_SEQ_RING].pid, 1);
++			bore_seq_prefetch(b->ring[(b->head + BORE_SEQ_FAR) % BORE_SEQ_RING].pid, false);
 +		if (b->head + BORE_SEQ_NEAR < b->tail)
-+			bore_seq_prefetch(b->ring[(b->head + BORE_SEQ_NEAR) % BORE_SEQ_RING].pid, 3);
++			bore_seq_prefetch(b->ring[(b->head + BORE_SEQ_NEAR) % BORE_SEQ_RING].pid, true);
 +
 +		pid = b->ring[b->head % BORE_SEQ_RING].pid;
 +		*pos = b->ring[b->head % BORE_SEQ_RING].nr;
