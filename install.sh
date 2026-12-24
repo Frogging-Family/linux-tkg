@@ -166,15 +166,6 @@ if [ "$1" = "install" ]; then
     fi
   fi
 
-  # ccache
-  if [ "$_noccache" != "true" ] && command -v ccache >/dev/null 2>&1; then
-    export PATH="/usr/lib64/ccache/:/usr/lib/ccache/bin/:$PATH"
-
-    export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
-    export CCACHE_NOHASHDIR="true"
-    msg2 'Enabled ccache'
-  fi
-
   _vanilla_tag=""
   _vanilla_mode && _vanilla_tag="vanilla-"
   if [ -z "$_kernel_localversion" ]; then
@@ -215,6 +206,7 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
+      _enable_ccache
       time make "${BUILD_FLAGS[@]}" -j ${_thread_num} bindeb-pkg LOCALVERSION=-${_kernel_flavor} |& tee "$_where/logs/build.log.txt"
     )
     msg2 "Building successfully finished!"
@@ -271,6 +263,7 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
+      _enable_ccache
       time make "${BUILD_FLAGS[@]}" -j ${_thread_num} binrpm-pkg LOCALVERSION="${_extra_ver_str}" |& tee "$_where/logs/build.log.txt"
     )
     msg2 "Building successfully finished!"
@@ -351,6 +344,7 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
+      _enable_ccache
       time make "${BUILD_FLAGS[@]}" -j ${_thread_num} |& tee "$_where/logs/build.log.txt"
 
       rm -f tools/bpf/bpftool/vmlinux.h

@@ -97,14 +97,6 @@ build() {
     _force_all_threads="${MAKEFLAGS}"
   fi
 
-  # ccache
-  if [ "$_noccache" != "true" ] && pacman -Qq ccache &> /dev/null; then
-    export PATH="/usr/lib/ccache/bin/:$PATH"
-    export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
-    export CCACHE_NOHASHDIR="true"
-    msg2 'ccache was found and will be used'
-  fi
-
   # document the TkG variables
   sed -E 's|^declare -[^ ]* ||g' "$_where"/BIG_UGLY_FROGMINER > "${srcdir}/customization-full.cfg"
 
@@ -130,6 +122,7 @@ build() {
     export KRUSTFLAGS
 
     set -o pipefail
+    _enable_ccache
     time make ${_force_all_threads} "${BUILD_FLAGS[@]}" LOCALVERSION= bzImage modules |& tee "$_where/logs/build.log.txt"
 
     if [[ $_kver -ge 509 && $(scripts/config -s CONFIG_DEBUG_INFO_BTF) = y ]]; then
