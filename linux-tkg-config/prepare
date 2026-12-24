@@ -518,6 +518,29 @@ _set_compiler_path() {
   export PATH="$_compiler_bin:$PATH"
 }
 
+_enable_ccache() {
+  if [ "$_noccache" = "true" ] || ! command -v ccache > /dev/null; then
+    return 0
+  fi
+
+  # Before 6.6, binrpm-pkg builds the kernel before invoking rpmbuild.
+  if [[ "$_kver" -ge 606 && "$_distro" =~ ^(Fedora|Suse)$ ]]; then
+    if [ "$_compiler" = "llvm" ]; then
+      export RPMOPTS="${RPMOPTS:+$RPMOPTS }--define 'make make CC=\"ccache clang\"'"
+    else
+      export RPMOPTS="${RPMOPTS:+$RPMOPTS }--define 'make make CC=\"ccache gcc\"'"
+    fi
+  elif [ "$_compiler" = "llvm" ]; then
+    BUILD_FLAGS+=("CC=ccache clang")
+  else
+    BUILD_FLAGS+=('CC=ccache $(CROSS_COMPILE)gcc')
+  fi
+
+  export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
+  export CCACHE_NOHASHDIR="true"
+  msg2 'Enabled ccache'
+}
+
 _define_kernel_abs_paths() {
 
   _kernel_work_folder_abs="$_where/$_kernel_work_folder/linux-src-git"
@@ -1082,11 +1105,10 @@ _tkg_srcprep() {
   fi
 
   # ccache fix
-  if [ "$_noccache" != "true" ]; then
-    if { [ "$_distro" = "Arch" ] && pacman -Qq ccache &> /dev/null; } || { [ "$_distro" = "Ubuntu" ] && dpkg -l ccache > /dev/null; }; then
-      _disable "GCC_PLUGINS"
-    fi
+  if [[ "$_compiler" == "gcc" && "$_noccache" != "true" ]] && command -v ccache >/dev/null 2>&1; then
+    _disable "GCC_PLUGINS"
   fi
+
   # Clang LTO
   if [ "$_compiler_name" = "-llvm" ] && [ $_kver -ge 512 ]; then
     if [ "$_lto_mode" = "full" ]; then
