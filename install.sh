@@ -14,10 +14,23 @@ cd "$_where"
 if [ ! -x "$(command -v sudo)" ]; then
   if [ -x "$(command -v doas)" ]; then
     sudo() { doas "$@"; }
-  elif [ -x "$(command -v su)" -a -x "$(command -v xargs)" ]; then
-    sudo() { echo "$@" | xargs -I {} su -c '{}'; }
+  elif [ -x "$(command -v su)" ]; then
+    sudo() {
+      local _command
+      printf -v _command '%q ' "$@"
+      su -s /bin/bash -c "$_command"
+    }
   fi
 fi
+
+_sudo_make() {
+  if [ -n "$_compiler_bin" ]; then
+    sudo sh -c 'export PATH="$1:$PATH"; shift; exec make "$@"' sh \
+      "$_compiler_bin" "$@"
+  else
+    sudo make "$@"
+  fi
+}
 
 msg2() {
  echo -e " \033[1;34m->\033[1;0m \033[1;1m$1\033[1;0m" >&2
@@ -153,13 +166,6 @@ if [ "$1" = "install" ]; then
     sudo sh -c 'echo "winesync" >/etc/modules-load.d/winesync.conf'
   fi
 
-  # Use custom compiler paths if defined
-  if [ "$_compiler_name" = "-llvm" ] && [ -n "${CUSTOM_LLVM_PATH}" ]; then
-    PATH="${CUSTOM_LLVM_PATH}/bin:${CUSTOM_LLVM_PATH}/lib:${CUSTOM_LLVM_PATH}/include:${PATH}"
-  elif [ -n "${CUSTOM_GCC_PATH}" ]; then
-    PATH="${CUSTOM_GCC_PATH}/bin:${CUSTOM_GCC_PATH}/lib:${CUSTOM_GCC_PATH}/include:${PATH}"
-  fi
-
   if [ "$_force_all_threads" = "true" ]; then
     _thread_num=`nproc`
   else
@@ -167,15 +173,6 @@ if [ "$1" = "install" ]; then
     if [ "$_thread_num" = "0" ]; then
       _thread_num=1
     fi
-  fi
-
-  # ccache
-  if [ "$_noccache" != "true" ] && command -v ccache >/dev/null 2>&1; then
-    export PATH="/usr/lib64/ccache/:/usr/lib/ccache/bin/:$PATH"
-
-    export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
-    export CCACHE_NOHASHDIR="true"
-    msg2 'Enabled ccache'
   fi
 
   _vanilla_tag=""
@@ -218,7 +215,8 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
-      time make ${llvm_opt} -j ${_thread_num} bindeb-pkg LOCALVERSION=-${_kernel_flavor} |& tee "$_where/logs/build.log.txt"
+      _enable_ccache
+      time make "${BUILD_FLAGS[@]}" -j ${_thread_num} bindeb-pkg LOCALVERSION=-${_kernel_flavor} |& tee "$_where/logs/build.log.txt"
     )
     msg2 "Building successfully finished!"
 
@@ -274,7 +272,8 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
-      time make ${llvm_opt} -j ${_thread_num} binrpm-pkg LOCALVERSION="${_extra_ver_str}" |& tee "$_where/logs/build.log.txt"
+      _enable_ccache
+      time make "${BUILD_FLAGS[@]}" -j ${_thread_num} binrpm-pkg LOCALVERSION="${_extra_ver_str}" |& tee "$_where/logs/build.log.txt"
     )
     msg2 "Building successfully finished!"
 
@@ -354,12 +353,13 @@ if [ "$1" = "install" ]; then
     (
       _run_schedtool
       set -o pipefail
-      time make ${llvm_opt} -j ${_thread_num} |& tee "$_where/logs/build.log.txt"
+      _enable_ccache
+      time make "${BUILD_FLAGS[@]}" -j ${_thread_num} |& tee "$_where/logs/build.log.txt"
 
       rm -f tools/bpf/bpftool/vmlinux.h
       if [[ $_kver -ge 509 && $(scripts/config -s CONFIG_DEBUG_INFO_BTF) = y ]]; then
         msg2 "Generating BPF kernel type header..."
-        CFLAGS= make ${llvm_opt} -C tools/bpf/bpftool vmlinux.h feature-clang-bpf-co-re=1 |& tee -a "$_where/logs/build.log.txt"
+        CFLAGS= make "${BUILD_FLAGS[@]}" -C tools/bpf/bpftool vmlinux.h feature-clang-bpf-co-re=1 |& tee -a "$_where/logs/build.log.txt"
       fi
     )
     msg2 "Build successful"
@@ -428,10 +428,10 @@ if [ "$1" = "install" ]; then
     _STRIP_MODS=""
     [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
 
-    sudo make ${llvm_opt} modules_install $_STRIP_MODS
+    _sudo_make "${BUILD_FLAGS[@]}" modules_install $_STRIP_MODS
 
     msg2 "Installing unstripped VDSO..."
-    sudo make ${llvm_opt} vdso_install
+    _sudo_make "${BUILD_FLAGS[@]}" vdso_install
 
     # ntsync
     if [ -e "${_where}/ntsync.conf" ]; then
@@ -453,7 +453,7 @@ if [ "$1" = "install" ]; then
       sudo install -Dm644 "${_where}"/ntsync.rules /etc/udev/rules.d/ntsync.rules
     fi
 
-    sudo cp "$(make ${llvm_opt} -s image_name)" "/lib/modules/$_kernelname/vmlinuz"
+    sudo cp "$(make "${BUILD_FLAGS[@]}" -s image_name)" "/lib/modules/$_kernelname/vmlinuz"
 
     msg2 "Removing modules from source folder in /usr/src/${_kernel_src_gentoo}"
     sudo find . -type f -name '*.ko' -delete

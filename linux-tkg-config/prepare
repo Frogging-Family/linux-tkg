@@ -459,7 +459,7 @@ _set_compiler(){
 
   if [ "$_compiler" = "llvm" ]; then
     _compiler_name="-llvm"
-    llvm_opt="LLVM=1 LLVM_IAS=${_llvm_ias:-0}"
+    BUILD_FLAGS=(LLVM=1 "LLVM_IAS=${_llvm_ias:-0}")
     strip_bin="llvm-strip"
     if [ $_kver -ge 512 ]; then
       if [[ -z "$_lto_mode" || ! "$_lto_mode" =~ ^(no|thin|full)$ ]]; then
@@ -477,7 +477,7 @@ _set_compiler(){
         _lto_mode="${_lto_mode_array[$_selected_index]}"
       fi
       if [ "$_lto_mode" != "no" ]; then
-        llvm_opt="LLVM=1 LLVM_IAS=1"
+        BUILD_FLAGS=(LLVM=1 LLVM_IAS=1)
       fi
     elif [[ -n "$_lto_mode" && "$_lto_mode" != "no" ]]; then
       warning "Clang LTO is only available on linux 5.12 onwards."
@@ -485,11 +485,60 @@ _set_compiler(){
     fi
   else # GCC
     _compiler_name=""
-    llvm_opt=""
     strip_bin="strip"
+    BUILD_FLAGS=()
   fi
 
-  echo -e "_compiler='$_compiler'\n_compiler_name='$_compiler_name'\nllvm_opt='$llvm_opt'\n_lto_mode='$_lto_mode'\nstrip_bin='$strip_bin'" >> "$_where"/BIG_UGLY_FROGMINER
+  _set_compiler_path
+
+  printf '%s\n' \
+    "_compiler='$_compiler'" \
+    "_compiler_name='$_compiler_name'" \
+    "_lto_mode='$_lto_mode'" \
+    "strip_bin='$strip_bin'" \
+    "BUILD_FLAGS=(${BUILD_FLAGS[*]@Q})" >> "$_where"/BIG_UGLY_FROGMINER
+}
+
+_set_compiler_path() {
+  local _compiler_path
+
+  _compiler_bin=""
+
+  if [[ "$_compiler" == "llvm" ]]; then
+    _compiler_path="$CUSTOM_LLVM_PATH"
+  else
+    _compiler_path="$CUSTOM_GCC_PATH"
+  fi
+
+  [[ -n "$_compiler_path" ]] || return 0
+
+  [[ "$_compiler_path" == /* ]] || _compiler_path="$_where/$_compiler_path"
+  _compiler_bin="$_compiler_path/bin"
+
+  export PATH="$_compiler_bin:$PATH"
+}
+
+_enable_ccache() {
+  if [ "$_noccache" = "true" ] || ! command -v ccache > /dev/null; then
+    return 0
+  fi
+
+  # Before 6.6, binrpm-pkg builds the kernel before invoking rpmbuild.
+  if [[ "$_kver" -ge 606 && "$_distro" =~ ^(Fedora|Suse)$ ]]; then
+    if [ "$_compiler" = "llvm" ]; then
+      export RPMOPTS="${RPMOPTS:+$RPMOPTS }--define 'make make CC=\"ccache clang\"'"
+    else
+      export RPMOPTS="${RPMOPTS:+$RPMOPTS }--define 'make make CC=\"ccache gcc\"'"
+    fi
+  elif [ "$_compiler" = "llvm" ]; then
+    BUILD_FLAGS+=("CC=ccache clang")
+  else
+    BUILD_FLAGS+=('CC=ccache $(CROSS_COMPILE)gcc')
+  fi
+
+  export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
+  export CCACHE_NOHASHDIR="true"
+  msg2 'Enabled ccache'
 }
 
 _define_kernel_abs_paths() {
@@ -1056,11 +1105,10 @@ _tkg_srcprep() {
   fi
 
   # ccache fix
-  if [ "$_noccache" != "true" ]; then
-    if { [ "$_distro" = "Arch" ] && pacman -Qq ccache &> /dev/null; } || { [ "$_distro" = "Ubuntu" ] && dpkg -l ccache > /dev/null; }; then
-      _disable "GCC_PLUGINS"
-    fi
+  if [[ "$_compiler" == "gcc" && "$_noccache" != "true" ]] && command -v ccache >/dev/null 2>&1; then
+    _disable "GCC_PLUGINS"
   fi
+
   # Clang LTO
   if [ "$_compiler_name" = "-llvm" ] && [ $_kver -ge 512 ]; then
     if [ "$_lto_mode" = "full" ]; then
@@ -1836,9 +1884,6 @@ fi
   if [ "$_distro" = "Arch" ]; then
     # don't run depmod on 'make install'. We'll do this ourselves in packaging
     sed -i '2iexit 0' scripts/depmod.sh
-
-    # get kernel version
-    #make prepare ${llvm_opt}
   fi
 
   # modprobed-db
@@ -1872,7 +1917,7 @@ fi
       _die "modprobed-db database not found"
     fi
 
-    yes "" | make LSMOD="$_modprobeddb_db_path" localmodconfig ${llvm_opt}
+    yes "" | make LSMOD="$_modprobeddb_db_path" localmodconfig "${BUILD_FLAGS[@]}"
   fi
 
   if [ true = "$_config_fragments" ]; then
@@ -1915,7 +1960,7 @@ fi
 
   # rewrite configuration
   msg2 "Setting config" |& tee -a "$_where/logs/prepare.log.txt"
-  ( set -o pipefail; make ${_config_updating} ${llvm_opt} |& tee -a "$_where"/logs/prepare.log.txt )
+  ( set -o pipefail; make ${_config_updating} "${BUILD_FLAGS[@]}" |& tee -a "$_where"/logs/prepare.log.txt )
 
   # Modify the kernel config file to fit Fedora SELinux configuration
   if [ "$_distro" = "Fedora" ] ; then
@@ -1939,13 +1984,13 @@ fi
   fi
   if [ 1 = "$_menunconfig" ]; then
     cp .config .config.orig
-    make menuconfig ${llvm_opt}
+    make menuconfig "${BUILD_FLAGS[@]}"
   elif [ 2 = "$_menunconfig" ]; then
     cp .config .config.orig
-    make nconfig ${llvm_opt}
+    make nconfig "${BUILD_FLAGS[@]}"
   elif [ 3 = "$_menunconfig" ]; then
     cp .config .config.orig
-    make xconfig ${llvm_opt}
+    make xconfig "${BUILD_FLAGS[@]}"
   fi
   if [ 1 = "$_menunconfig" ] || [ 2 = "$_menunconfig" ] || [ 3 = "$_menunconfig" ]; then
     if [ -z "${_diffconfig}" ]; then

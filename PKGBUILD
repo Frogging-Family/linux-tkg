@@ -23,6 +23,7 @@ if [ ! -e "$_where"/BIG_UGLY_FROGMINER ]; then
 fi
 
 source "$_where"/BIG_UGLY_FROGMINER
+_set_compiler_path
 
 _vanilla_tag=""
 _vanilla_mode && _vanilla_tag="vanilla-"
@@ -90,25 +91,10 @@ build() {
 
   cd "$_kernel_work_folder_abs"
 
-  # Use custom compiler paths if defined
-  if [ "$_compiler_name" = "-llvm" ] && [ -n "${CUSTOM_LLVM_PATH}" ]; then
-    PATH="${CUSTOM_LLVM_PATH}/bin:${CUSTOM_LLVM_PATH}/lib:${CUSTOM_LLVM_PATH}/include:${PATH}"
-  elif [ -n "${CUSTOM_GCC_PATH}" ]; then
-    PATH="${CUSTOM_GCC_PATH}/bin:${CUSTOM_GCC_PATH}/lib:${CUSTOM_GCC_PATH}/include:${PATH}"
-  fi
-
   if [ "$_force_all_threads" = "true" ]; then
     _force_all_threads="-j$((`nproc`+1))"
   else
     _force_all_threads="${MAKEFLAGS}"
-  fi
-
-  # ccache
-  if [ "$_noccache" != "true" ] && pacman -Qq ccache &> /dev/null; then
-    export PATH="/usr/lib/ccache/bin/:$PATH"
-    export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
-    export CCACHE_NOHASHDIR="true"
-    msg2 'ccache was found and will be used'
   fi
 
   # document the TkG variables
@@ -136,11 +122,12 @@ build() {
     export KRUSTFLAGS
 
     set -o pipefail
-    time make ${_force_all_threads} ${llvm_opt} LOCALVERSION= bzImage modules |& tee "$_where/logs/build.log.txt"
+    _enable_ccache
+    time make ${_force_all_threads} "${BUILD_FLAGS[@]}" LOCALVERSION= bzImage modules |& tee "$_where/logs/build.log.txt"
 
     if [[ $_kver -ge 509 && $(scripts/config -s CONFIG_DEBUG_INFO_BTF) = y ]]; then
       msg2 "Generating BPF kernel type header..."
-      CFLAGS= make ${llvm_opt} -C tools/bpf/bpftool vmlinux.h feature-clang-bpf-co-re=1 |& tee -a "$_where/logs/build.log.txt"
+      CFLAGS= make "${BUILD_FLAGS[@]}" -C tools/bpf/bpftool vmlinux.h feature-clang-bpf-co-re=1 |& tee -a "$_where/logs/build.log.txt"
     fi
   )
 }
@@ -175,7 +162,7 @@ hackbase() {
   msg2 "Installing boot image..."
   # systemd expects to find the kernel here to allow hibernation
   # https://github.com/systemd/systemd/commit/edda44605f06a41fb86b7ab8128dcf99161d2344
-  install -Dm644 "$(make ${llvm_opt} -s image_name)" "$modulesdir/vmlinuz"
+  install -Dm644 "$(make "${BUILD_FLAGS[@]}" -s image_name)" "$modulesdir/vmlinuz"
 
   # Used by mkinitcpio to name the kernel
   echo "$pkgbase" | install -Dm644 /dev/stdin "$modulesdir/pkgbase"
@@ -185,7 +172,7 @@ hackbase() {
   local _STRIP_MODS=""
   [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
 
-  ZSTD_CLEVEL=19 make ${llvm_opt} INSTALL_MOD_PATH="$pkgdir/usr" $_STRIP_MODS \
+  ZSTD_CLEVEL=19 make "${BUILD_FLAGS[@]}" INSTALL_MOD_PATH="$pkgdir/usr" $_STRIP_MODS \
     DEPMOD=/doesnt/exist modules_install  # Suppress depmod
 
   # remove build and source links
@@ -296,7 +283,7 @@ hackheaders() {
   fi
 
   msg2 "Installing unstripped VDSO..."
-  make ${llvm_opt} INSTALL_MOD_PATH="$pkgdir/usr" vdso_install \
+  make "${BUILD_FLAGS[@]}" INSTALL_MOD_PATH="$pkgdir/usr" vdso_install \
     link=  # Suppress build-id symlinks
 
   msg2 "Removing unneeded architectures..."
