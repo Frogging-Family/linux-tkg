@@ -416,14 +416,14 @@ if [ "$1" = "install" ]; then
 
     msg2 "Installing modules"
 
-    _STRIP_MODS=""
-    [[ "$_STRIP" == "true" ]] && _STRIP_MODS="INSTALL_MOD_STRIP=1"
+    _STRIP_MODS=()
+    [[ "$_STRIP" == "true" ]] && _STRIP_MODS=(INSTALL_MOD_STRIP=1)
 
     _sudo_make=(sudo make)
     if [[ -n "$_compiler_bin" ]]; then
       _sudo_make=(sudo sh -c 'export PATH="$1:$PATH"; shift; exec make "$@"' sh "$_compiler_bin")
     fi
-    "${_sudo_make[@]}" "${BUILD_FLAGS[@]}" modules_install $_STRIP_MODS
+    "${_sudo_make[@]}" "${BUILD_FLAGS[@]}" modules_install "${_STRIP_MODS[@]}"
 
     msg2 "Installing unstripped VDSO..."
     "${_sudo_make[@]}" "${BUILD_FLAGS[@]}" vdso_install
