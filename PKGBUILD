@@ -117,10 +117,6 @@ build() {
       $_ionice -p "$_pid" ||:
     fi
 
-    export KCPPFLAGS
-    export KCFLAGS
-    export KRUSTFLAGS
-
     set -o pipefail
     _enable_ccache
     time make ${_force_all_threads} "${BUILD_FLAGS[@]}" LOCALVERSION= bzImage modules |& tee "$_where/logs/build.log.txt"
