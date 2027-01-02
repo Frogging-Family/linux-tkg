@@ -19,6 +19,9 @@ _deprecated_config_vars=(
   "_eevdf_sched_ext_support"
   "_debugdisable_disabled_entry"
   "_debugdisable_enabled_entry"
+  "KCFLAGS"
+  "KCPPFLAGS"
+  "KRUSTFLAGS"
 )
 
 typeset -Ag _all_scheds
@@ -459,7 +462,7 @@ _set_compiler(){
 
   if [ "$_compiler" = "llvm" ]; then
     _compiler_name="-llvm"
-    llvm_opt="LLVM=1 LLVM_IAS=${_llvm_ias:-0}"
+    BUILD_FLAGS=(LLVM=1 "LLVM_IAS=${_llvm_ias:-0}")
     strip_bin="llvm-strip"
     if [ $_kver -ge 512 ]; then
       if [[ -z "$_lto_mode" || ! "$_lto_mode" =~ ^(no|thin|full)$ ]]; then
@@ -477,7 +480,7 @@ _set_compiler(){
         _lto_mode="${_lto_mode_array[$_selected_index]}"
       fi
       if [ "$_lto_mode" != "no" ]; then
-        llvm_opt="LLVM=1 LLVM_IAS=1"
+        BUILD_FLAGS=(LLVM=1 LLVM_IAS=1)
       fi
     elif [[ -n "$_lto_mode" && "$_lto_mode" != "no" ]]; then
       warning "Clang LTO is only available on linux 5.12 onwards."
@@ -485,11 +488,55 @@ _set_compiler(){
     fi
   else # GCC
     _compiler_name=""
-    llvm_opt=""
     strip_bin="strip"
+    BUILD_FLAGS=()
   fi
 
-  echo -e "_compiler='$_compiler'\n_compiler_name='$_compiler_name'\nllvm_opt='$llvm_opt'\n_lto_mode='$_lto_mode'\nstrip_bin='$strip_bin'" >> "$_where"/BIG_UGLY_FROGMINER
+  _set_compiler_path
+
+  if [[ -n "${KBUILDFLAGS[*]}" ]]; then
+    BUILD_FLAGS+=("${KBUILDFLAGS[@]}")
+  fi
+
+  printf '%s\n' \
+    "_compiler='$_compiler'" \
+    "_compiler_name='$_compiler_name'" \
+    "_lto_mode='$_lto_mode'" \
+    "strip_bin='$strip_bin'" \
+    "BUILD_FLAGS=(${BUILD_FLAGS[*]@Q})" >> "$_where"/BIG_UGLY_FROGMINER
+}
+
+_set_compiler_path() {
+  local _compiler_path
+
+  _compiler_bin=""
+
+  if [[ "$_compiler" == "llvm" ]]; then
+    _compiler_path="$CUSTOM_LLVM_PATH"
+  else
+    _compiler_path="$CUSTOM_GCC_PATH"
+  fi
+
+  [[ -n "$_compiler_path" ]] || return 0
+
+  [[ "$_compiler_path" == /* ]] || _compiler_path="$_where/$_compiler_path"
+  _compiler_bin="$_compiler_path/bin"
+
+  export PATH="$_compiler_bin:$PATH"
+}
+
+_enable_ccache() {
+  if [ "$_noccache" = "true" ]; then
+    export CCACHE_DISABLE=1
+    return 0
+  fi
+
+  command -v ccache > /dev/null || return 0
+
+  export PATH="/usr/lib/ccache/bin:/usr/lib64/ccache:/usr/lib/ccache:$PATH"
+  export CCACHE_SLOPPINESS="file_macro,locale,time_macros"
+  export CCACHE_NOHASHDIR="true"
+  msg2 'Enabled ccache'
 }
 
 _define_kernel_abs_paths() {
@@ -1056,11 +1103,10 @@ _tkg_srcprep() {
   fi
 
   # ccache fix
-  if [ "$_noccache" != "true" ]; then
-    if { [ "$_distro" = "Arch" ] && pacman -Qq ccache &> /dev/null; } || { [ "$_distro" = "Ubuntu" ] && dpkg -l ccache > /dev/null; }; then
-      _disable "GCC_PLUGINS"
-    fi
+  if [[ "$_compiler" == "gcc" && "$_noccache" != "true" ]] && command -v ccache >/dev/null 2>&1; then
+    _disable "GCC_PLUGINS"
   fi
+
   # Clang LTO
   if [ "$_compiler_name" = "-llvm" ] && [ $_kver -ge 512 ]; then
     if [ "$_lto_mode" = "full" ]; then
@@ -1836,9 +1882,6 @@ fi
   if [ "$_distro" = "Arch" ]; then
     # don't run depmod on 'make install'. We'll do this ourselves in packaging
     sed -i '2iexit 0' scripts/depmod.sh
-
-    # get kernel version
-    #make prepare ${llvm_opt}
   fi
 
   # modprobed-db
@@ -1872,7 +1915,7 @@ fi
       _die "modprobed-db database not found"
     fi
 
-    yes "" | make LSMOD="$_modprobeddb_db_path" localmodconfig ${llvm_opt}
+    yes "" | make LSMOD="$_modprobeddb_db_path" localmodconfig "${BUILD_FLAGS[@]}"
   fi
 
   if [ true = "$_config_fragments" ]; then
@@ -1915,7 +1958,7 @@ fi
 
   # rewrite configuration
   msg2 "Setting config" |& tee -a "$_where/logs/prepare.log.txt"
-  ( set -o pipefail; make ${_config_updating} ${llvm_opt} |& tee -a "$_where"/logs/prepare.log.txt )
+  ( set -o pipefail; make ${_config_updating} "${BUILD_FLAGS[@]}" |& tee -a "$_where"/logs/prepare.log.txt )
 
   # Modify the kernel config file to fit Fedora SELinux configuration
   if [ "$_distro" = "Fedora" ] ; then
@@ -1939,13 +1982,13 @@ fi
   fi
   if [ 1 = "$_menunconfig" ]; then
     cp .config .config.orig
-    make menuconfig ${llvm_opt}
+    make menuconfig "${BUILD_FLAGS[@]}"
   elif [ 2 = "$_menunconfig" ]; then
     cp .config .config.orig
-    make nconfig ${llvm_opt}
+    make nconfig "${BUILD_FLAGS[@]}"
   elif [ 3 = "$_menunconfig" ]; then
     cp .config .config.orig
-    make xconfig ${llvm_opt}
+    make xconfig "${BUILD_FLAGS[@]}"
   fi
   if [ 1 = "$_menunconfig" ] || [ 2 = "$_menunconfig" ] || [ 3 = "$_menunconfig" ]; then
     if [ -z "${_diffconfig}" ]; then
@@ -1984,11 +2027,10 @@ fi
     msg2 "Prepared %s version %s" "$pkgbase" "$(<version)"
   fi
 
-  # Hardcode the -march and -mtune in the Makefile so it persists for DKMS building
+  # Keep the CPU defaults in the Makefile so DKMS builds inherit them.
   # See https://github.com/Frogging-Family/linux-tkg/issues/1099
-
-  # 1. Get the line number where the user KCFLAGS, KCPPFLAGS and KRUSTFLAGS env vars are taken into account
-  # 2. Insert the -march and -mtune flags just before so it sets a default that can still be overriden by those variables, if set by the user
+  # Insert the flags before KCFLAGS and KRUSTFLAGS so users can override them.
+  # Assembly and linker-script preprocessing use Kbuild's defaults.
 
   local _mtune="$_processor_opt"
   [[ "$_processor_opt" =~ x86-64 ]] && _mtune="generic"
@@ -2000,16 +2042,6 @@ fi
     sed -i "${cflags_source_line_number}i # The following two lines are added by linux-tkg script" Makefile
   else
     warning "Couldn't set -march and -mtune for C files in Makefile. Please open a bug report on this"
-    [[ "$_nofallback" = "true" ]] && _die "Since _nofallback is enabled, exiting..."
-  fi
-
-  local cppflags_source_line_number=$(grep -E -n '^KBUILD_CPPFLAGS[[:space:]]+\+=[[:space:]]+\$\(KCPPFLAGS\)' Makefile 2> /dev/null | head -n1 | cut -d":" -f1)
-  if [[ -n "$cppflags_source_line_number" ]]; then
-    sed -i "${cppflags_source_line_number}i KBUILD_CPPFLAGS += -mtune=$_mtune" Makefile
-    sed -i "${cppflags_source_line_number}i KBUILD_CPPFLAGS += -march=$_processor_opt" Makefile
-    sed -i "${cppflags_source_line_number}i # The following two lines are added by linux-tkg script" Makefile
-  else
-    warning "Couldn't set -march and -mtune for C++ files in Makefile. Please open a bug report on this"
     [[ "$_nofallback" = "true" ]] && _die "Since _nofallback is enabled, exiting..."
   fi
 
